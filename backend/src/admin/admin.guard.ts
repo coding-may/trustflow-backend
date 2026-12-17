@@ -1,7 +1,14 @@
-import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
+import {
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+  Injectable,
+  Optional,
+} from '@nestjs/common';
 import { SanitizedLogger } from '../common/logging/sanitized-logger';
 import { config, JWT_AUDIENCE } from '../config/env.config';
 import { normalizeAdminAddress, parseAdminAddresses } from './admin-addresses.util';
+import { AdminAddressRegistryService } from './admin-address-registry.service';
 
 /**
  * Restricts access to addresses listed in `ADMIN_ADDRESSES` (comma-separated Stellar public
@@ -11,16 +18,23 @@ import { normalizeAdminAddress, parseAdminAddresses } from './admin-addresses.ut
  *
  * Deny-by-default: an unset or empty `ADMIN_ADDRESSES` locks every admin route out rather than
  * leaving them open, since there is no safe default allow-list for a protocol-admin surface.
+ *
+ * When `AdminAddressRegistryService` is reachable (it's exported globally by `AdminModule`),
+ * membership is delegated to it so a runtime revoke/grant takes effect without restarting the
+ * service (#904); otherwise this falls back to the static `ADMIN_ADDRESSES` snapshot taken at
+ * construction, exactly as before — kept so a bare `new AdminGuard()` (used throughout this
+ * file's own tests) still works with no DI container involved.
  */
 @Injectable()
 export class AdminGuard implements CanActivate {
   private readonly logger = new SanitizedLogger(AdminGuard.name);
   private readonly adminAddresses: Set<string>;
 
-  constructor() {
+  constructor(@Optional() private readonly registry?: AdminAddressRegistryService) {
     this.adminAddresses = parseAdminAddresses(config.ADMIN_ADDRESSES);
 
-    if (this.adminAddresses.size === 0) {
+    const baselineSize = this.registry ? this.registry.envAddressCount : this.adminAddresses.size;
+    if (baselineSize === 0) {
       this.logger.warn(
         'ADMIN_ADDRESSES is not configured — every admin route will return 403 until it is set',
       );
@@ -40,7 +54,13 @@ export class AdminGuard implements CanActivate {
       throw new ForbiddenException('Admin access required');
     }
 
-    if (!address || !this.adminAddresses.has(normalizeAdminAddress(address))) {
+    const isAdmin = address
+      ? this.registry
+        ? this.registry.isAdmin(address)
+        : this.adminAddresses.has(normalizeAdminAddress(address))
+      : false;
+
+    if (!isAdmin) {
       this.logger.warn(`Admin access denied for ${address ?? 'unauthenticated caller'}`);
       throw new ForbiddenException('Admin access required');
     }

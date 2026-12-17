@@ -1,6 +1,8 @@
 import { ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Keypair } from '@stellar/stellar-sdk';
 import { AdminGuard } from './admin.guard';
+import { AdminAddressRegistryService } from './admin-address-registry.service';
+import { SanitizedLogger } from '../common/logging/sanitized-logger';
 import { validateEnv, resetEnvConfig, JWT_AUDIENCE } from '../config/env.config';
 
 /**
@@ -100,5 +102,44 @@ describe('AdminGuard', () => {
       }),
     } as unknown as ExecutionContext;
     expect(() => guard.canActivate(contextWithNoAudienceClaim)).toThrow(ForbiddenException);
+  });
+
+  // ─── With an AdminAddressRegistryService (#904) ────────────────────────────
+
+  describe('with AdminAddressRegistryService', () => {
+    function fakeRegistry(admins: Set<string>): AdminAddressRegistryService {
+      return {
+        envAddressCount: admins.size,
+        isAdmin: (address: string) => admins.has(address),
+      } as unknown as AdminAddressRegistryService;
+    }
+
+    it('delegates membership to the registry instead of the static env snapshot', () => {
+      setAdminAddresses('GADMIN1'); // deliberately stale relative to the registry below
+      const guard = new AdminGuard(fakeRegistry(new Set(['GRUNTIME-GRANT'])));
+
+      expect(guard.canActivate(contextWithAddress('GRUNTIME-GRANT'))).toBe(true);
+    });
+
+    it('rejects an address the registry says is revoked, even though it is in ADMIN_ADDRESSES', () => {
+      setAdminAddresses('GADMIN1');
+      const guard = new AdminGuard(fakeRegistry(new Set())); // registry reports GADMIN1 as revoked
+
+      expect(() => guard.canActivate(contextWithAddress('GADMIN1'))).toThrow(ForbiddenException);
+    });
+
+    it('uses the registry size, not the env snapshot, for the deny-by-default warning', () => {
+      setAdminAddresses(undefined);
+      const warnSpy = jest
+        .spyOn(SanitizedLogger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+
+      new AdminGuard(fakeRegistry(new Set(['GRUNTIME-GRANT'])));
+
+      expect(warnSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining('every admin route will return 403'),
+      );
+      warnSpy.mockRestore();
+    });
   });
 });
