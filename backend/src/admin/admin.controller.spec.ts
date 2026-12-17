@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { AdminController } from './admin.controller';
 import { AdminService } from './admin.service';
+import { DiscordService } from '../webhook/discord.service';
 import { validateEnv } from '../config/env.config';
 
 // AdminController is guarded by AdminGuard, which reads config.ADMIN_ADDRESSES in its
@@ -18,12 +19,19 @@ describe('AdminController', () => {
     getDisputeAnalytics: jest.fn(),
   };
 
+  const mockDiscordService = {
+    getFailedNotifications: jest.fn(),
+  };
+
   beforeEach(async () => {
     jest.clearAllMocks();
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [AdminController],
-      providers: [{ provide: AdminService, useValue: mockService }],
+      providers: [
+        { provide: AdminService, useValue: mockService },
+        { provide: DiscordService, useValue: mockDiscordService },
+      ],
     }).compile();
 
     controller = module.get<AdminController>(AdminController);
