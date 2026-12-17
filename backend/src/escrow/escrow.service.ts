@@ -378,19 +378,27 @@ export class EscrowService implements OnModuleInit {
 
   /**
    * Overwrites status (and optionally the manual-review flag) directly, bypassing the normal
-   * transition guards — used by dispute-saga compensating actions.
+   * transition guards — used by dispute-saga compensating actions. When the correction lands on
+   * a terminal status (`released`/`cancelled`), the matching outbox event is still emitted so the
+   * reputation and notification side effects that a normal release/cancel would trigger aren't
+   * silently skipped (#1034).
    */
   async correctStatus(id: string, patch: StatusCorrection): Promise<Escrow> {
     const escrow = await this.findById(id);
     if (!escrow) throw new NotFoundException('Escrow not found');
-    if (patch.status !== undefined) escrow.status = patch.status;
+    let eventType: string | undefined;
+    if (patch.status !== undefined) {
+      escrow.status = patch.status;
+      if (patch.status === 'released') eventType = ESCROW_EVENTS.ESCROW_RELEASED;
+      else if (patch.status === 'cancelled') eventType = ESCROW_EVENTS.ESCROW_CANCELLED;
+    }
     if (patch.requiresManualReview !== undefined)
       escrow.requiresManualReview = patch.requiresManualReview;
     if (patch.clearDispute) {
       delete escrow.disputeReason;
       delete escrow.disputedAt;
     }
-    await this.persist(escrow);
+    await this.persist(escrow, eventType);
     return escrow;
   }
 
