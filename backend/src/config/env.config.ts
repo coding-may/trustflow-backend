@@ -108,6 +108,11 @@ const EnvSchema = z
     // Stellar failover endpoints (comma-separated URLs)
     STELLAR_HORIZON_ENDPOINTS: z.string().optional(),
     SOROBAN_RPC_ENDPOINTS: z.string().optional(),
+    VALIDATE_NETWORK_ON_STARTUP: optionalBool().describe(
+      "Query each configured Soroban RPC endpoint's own reported network passphrase at " +
+        'startup and refuse to boot on a mismatch with STELLAR_NETWORK (#901). Defaults to ' +
+        'enabled outside NODE_ENV=test.',
+    ),
     SOROBAN_START_LEDGER: z.coerce
       .number()
       .int()
